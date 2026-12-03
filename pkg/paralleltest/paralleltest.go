@@ -79,9 +79,13 @@ func (a *parallelAnalyzer) analyzeTestRun(pass *analysis.Pass, n ast.Node, testV
 
 		if callExpr, ok := n.(*ast.CallExpr); ok && len(callExpr.Args) > 1 {
 			if funcLit, ok := callExpr.Args[1].(*ast.FuncLit); ok {
+				var innerTestVarObj types.Object
+				if params := funcLit.Type.Params.List; len(params) > 0 && len(params[0].Names) > 0 {
+					innerTestVarObj = pass.TypesInfo.Defs[params[0].Names[0]]
+				}
 				ast.Inspect(funcLit, func(p ast.Node) bool {
 					if !analysis.hasParallel {
-						analysis.hasParallel = methodParallelIsCalledInTestFunction(p, innerTestVar)
+						analysis.hasParallel = methodParallelIsCalledOnObject(pass.TypesInfo, p, innerTestVarObj)
 					}
 					if !analysis.cantParallel {
 						analysis.cantParallel = parallelBlockingMethodIsCalledInTestFunction(p, innerTestVar)
@@ -132,6 +136,7 @@ func (a *parallelAnalyzer) analyzeTestFunction(pass *analysis.Pass, funcDecl *as
 	if !isTest {
 		return
 	}
+	testVarObj := pass.TypesInfo.Defs[funcDecl.Type.Params.List[0].Names[0]]
 
 	for _, l := range funcDecl.Body.List {
 		switch v := l.(type) {
@@ -144,7 +149,7 @@ func (a *parallelAnalyzer) analyzeTestFunction(pass *analysis.Pass, funcDecl *as
 		case *ast.ExprStmt:
 			ast.Inspect(v, func(n ast.Node) bool {
 				if !analysis.funcHasParallelMethod {
-					analysis.funcHasParallelMethod = methodParallelIsCalledInTestFunction(n, testVar)
+					analysis.funcHasParallelMethod = methodParallelIsCalledOnObject(pass.TypesInfo, n, testVarObj)
 				}
 				if !analysis.funcCantParallelMethod {
 					analysis.funcCantParallelMethod = parallelBlockingMethodIsCalledInTestFunction(n, testVar)
@@ -361,6 +366,17 @@ func targetMethodIsCalledInMethodRun(node ast.Node, testVar, targetMethod string
 
 func methodParallelIsCalledInTestFunction(node ast.Node, testVar string) bool {
 	return exprCallHasMethod(node, testVar, "Parallel")
+}
+
+// methodParallelIsCalledOnObject matches by object identity rather than name,
+// so a subtest parameter that shadows testVar doesn't count. A nil testVar
+// never matches.
+func methodParallelIsCalledOnObject(info *types.Info, node ast.Node, testVar types.Object) bool {
+	if testVar == nil || !methodParallelIsCalledInTestFunction(node, testVar.Name()) {
+		return false
+	}
+	receiver := node.(*ast.CallExpr).Fun.(*ast.SelectorExpr).X.(*ast.Ident)
+	return info.Uses[receiver] == testVar
 }
 
 func methodRunIsCalledInRangeStatement(node ast.Node, testVar string) bool {

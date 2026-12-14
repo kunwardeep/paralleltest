@@ -51,3 +51,30 @@ func TestFunctionWithChdirRange(t *testing.T) {
 		})
 	}
 }
+
+func TestRenamedGroupNestedChdir(t *testing.T) {
+	t.Run("group", func(st *testing.T) {
+		st.Run("leaf", func(lt *testing.T) {
+			lt.Chdir(".")
+		})
+		st.Run("other", func(u *testing.T) {}) // want "Function TestRenamedGroupNestedChdir missing the call to method parallel in the test run"
+	})
+}
+
+type chdirer interface{ Chdir(string) }
+
+type wrappedChdir struct{ chdirer }
+
+func chdirHelper(w wrappedChdir) { w.Chdir(".") }
+
+func TestWrappedChdirInterfaceArg(t *testing.T) {
+	t.Parallel()
+	t.Run("g", func(st *testing.T) {
+		st.Run("leaf", func(lt *testing.T) {
+			cb := func(wrappedChdir) {}
+			cb = chdirHelper
+			cb(wrappedChdir{lt})
+		})
+	})
+	t.Run("h", func(t *testing.T) { t.Parallel() })
+}
